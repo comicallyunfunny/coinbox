@@ -150,3 +150,9 @@ CREATE TABLE IF NOT EXISTS replay_chunks (
   ops_json TEXT NOT NULL,
   PRIMARY KEY (session_ref, seq)
 );
+
+CREATE TABLE IF NOT EXISTS worker_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);

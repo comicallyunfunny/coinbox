@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import fs from 'node:fs';
@@ -7,13 +7,147 @@ import path from 'node:path';
 import { evaluateEffortGate } from '../core/effort-gate.mjs';
 import { loadGameConfig } from '../core/game-config.mjs';
 import { loadHistoryIndex, listSessionFiles } from '../core/history.mjs';
+import { addAlert, loadInbox } from '../core/inbox.mjs';
 import { resolveGamePaths } from '../core/workspace.mjs';
 import { AGENT_ADAPTERS } from './registry.mjs';
 
 const MAX_LOG_LINES = 500;
 const MAX_JOBS_RETAINED = 60;
+const MAX_STDOUT_BUFFER = 256 * 1024;
 const ANSI_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
 const LOG_LINE_RE = /^\[([^\]]+)\]\s+\[([^\]]+)\]\s?(.*)$/;
+
+function inferAutomationDir(job) {
+  if (job?.automationDir) return job.automationDir;
+  if (job?.logPath) {
+    const logsDir = path.dirname(job.logPath);
+    if (path.basename(logsDir) === 'logs') {
+      return path.dirname(logsDir);
+    }
+  }
+  return null;
+}
+
+function hasRunCompletionArtifacts(automationDir, startedAtIso) {
+  if (!automationDir || !fs.existsSync(automationDir)) return false;
+  const startedAtMs = Date.parse(startedAtIso || '') || 0;
+  const cutoffMs = startedAtMs > 0 ? startedAtMs - 5000 : 0;
+  if (!cutoffMs) return false;
+
+  try {
+    const inbox = loadInbox(automationDir);
+    if ((inbox.alerts || []).some((a) => (Date.parse(a?.createdAt || '') || 0) >= cutoffMs)) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const idx = loadHistoryIndex(automationDir);
+    if ((idx.runs || []).some((r) => (Date.parse(r?.recordedAt || '') || 0) >= cutoffMs)) {
+      return true;
+    }
+  } catch {
+    // ignore
+  }
+
+  try {
+    const sessionsDir = path.join(automationDir, 'history', 'sessions');
+    if (fs.existsSync(sessionsDir)) {
+      for (const f of fs.readdirSync(sessionsDir)) {
+        if (!f.endsWith('.md')) continue;
+        const st = fs.statSync(path.join(sessionsDir, f));
+        if (st.mtimeMs >= cutoffMs) return true;
+      }
+    }
+  } catch {
+    // ignore
+  }
+
+  return false;
+}
+
+function parseFinalJsonPayload(rawText) {
+  const cleaned = stripAnsi(rawText || '').trim();
+  if (!cleaned) return null;
+  let obj = null;
+  try {
+    obj = JSON.parse(cleaned);
+  } catch {
+    // Fallback: extract the last balanced top-level JSON object from stdout
+    const endIdx = cleaned.lastIndexOf('}');
+    if (endIdx < 0) return null;
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    let startIdx = -1;
+    for (let i = endIdx; i >= 0; i--) {
+      const ch = cleaned[i];
+      if (escaped) {
+        escaped = false;
+        continue;
+      }
+      if (ch === '\\' && inString) {
+        escaped = true;
+        continue;
+      }
+      if (ch === '"') {
+        inString = !inString;
+        continue;
+      }
+      if (inString) continue;
+      if (ch === '}') depth++;
+      else if (ch === '{') {
+        depth--;
+        if (depth === 0) {
+          startIdx = i;
+          break;
+        }
+      }
+    }
+    if (startIdx >= 0) {
+      try {
+        obj = JSON.parse(cleaned.slice(startIdx, endIdx + 1));
+      } catch {
+        obj = null;
+      }
+    }
+  }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const conversationId =
+    obj.conversation_id ||
+    obj.conversationId ||
+    obj.session_id ||
+    obj.sessionId ||
+    obj.thread_id ||
+    null;
+  const status = typeof obj.status === 'string' ? obj.status : null;
+  const finalText =
+    typeof obj.response === 'string'
+      ? obj.response
+      : typeof obj.result === 'string'
+      ? obj.result
+      : typeof obj.content === 'string'
+      ? obj.content
+      : '';
+  return { conversationId, status, finalText };
+}
+
+function hasUnpublishedCodeChanges(repoRoot) {
+  if (!repoRoot || !fs.existsSync(path.join(repoRoot, '.git'))) return false;
+  try {
+    const out = execFileSync('git', ['status', '--porcelain'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: 2000,
+    });
+    return out.trim().length > 0;
+  } catch {
+    return false;
+  }
+}
 
 function stripAnsi(s) {
   return String(s || '').replace(ANSI_RE, '');
@@ -171,21 +305,83 @@ function parseOutputLine(cliId, line) {
 }
 
 export class AgentJobManager extends EventEmitter {
-  constructor({ spawnImpl = spawn, storePath = null } = {}) {
+  constructor({ spawnImpl = spawn, storePath = null, isPidAliveImpl = isPidAlive } = {}) {
     super();
     this.spawnImpl = spawnImpl;
     this.storePath = storePath ? path.resolve(storePath) : null;
+    this.isPidAliveImpl = isPidAliveImpl;
     this.jobs = new Map();
     this.processes = new Map();
     this._persistTimer = null;
+    this._detachedWatchTimer = null;
     if (this.storePath) {
       this._loadFromStore();
     }
   }
 
+  dispose() {
+    if (this._persistTimer) {
+      clearTimeout(this._persistTimer);
+      this._persistTimer = null;
+    }
+    if (this._detachedWatchTimer) {
+      clearInterval(this._detachedWatchTimer);
+      this._detachedWatchTimer = null;
+    }
+  }
+
+  _syncDetachedWatcher() {
+    const hasDetachedRunning = Array.from(this.jobs.values()).some(
+      (j) => j.status === 'running' && !this.processes.has(j.id)
+    );
+    if (hasDetachedRunning && !this._detachedWatchTimer) {
+      this._detachedWatchTimer = setInterval(() => {
+        this.reconcileDetachedJobs({ onStartup: false });
+      }, 3000);
+      if (typeof this._detachedWatchTimer.unref === 'function') {
+        this._detachedWatchTimer.unref();
+      }
+    } else if (!hasDetachedRunning && this._detachedWatchTimer) {
+      clearInterval(this._detachedWatchTimer);
+      this._detachedWatchTimer = null;
+    }
+  }
+
+  reconcileDetachedJobs({ onStartup = false } = {}) {
+    let dirty = false;
+    const changed = [];
+    for (const job of this.jobs.values()) {
+      if (job.status !== 'running' || this.processes.has(job.id)) continue;
+      if (!job.pid || !this.isPidAliveImpl(job.pid)) {
+        if (job.cancelled) {
+          job.status = 'cancelled';
+          job.currentAction = 'Cancelled';
+        } else if (hasRunCompletionArtifacts(inferAutomationDir(job), job.startedAt)) {
+          job.status = 'succeeded';
+          job.currentAction = 'Completed';
+        } else {
+          job.status = 'failed';
+          job.currentAction = onStartup ? 'Interrupted (server restarted)' : 'Process exited (detached)';
+        }
+        job.finishedAt = new Date().toISOString();
+        dirty = true;
+        changed.push(job);
+      }
+    }
+    if (dirty) {
+      this._persistNow();
+      if (!onStartup) {
+        for (const job of changed) {
+          this.emit('job:update', this.serializeJob(job, { includeLogs: false }));
+        }
+      }
+    }
+    this._syncDetachedWatcher();
+    return changed.length;
+  }
+
   _loadFromStore() {
     if (!this.storePath || !fs.existsSync(this.storePath)) return;
-    let dirty = false;
     try {
       const raw = JSON.parse(fs.readFileSync(this.storePath, 'utf8'));
       const list = Array.isArray(raw?.jobs) ? raw.jobs : Array.isArray(raw) ? raw : [];
@@ -208,21 +404,16 @@ export class AgentJobManager extends EventEmitter {
           conversationId: entry.conversationId || null,
           exitCode: entry.exitCode ?? null,
           logPath: entry.logPath || null,
+          automationDir: entry.automationDir || null,
           logCount: Number(entry.logCount || 0),
           logStream: null,
           logs: [],
           cancelled: false,
         };
-        if (job.status === 'running' && !isPidAlive(job.pid)) {
-          job.status = 'failed';
-          job.finishedAt = new Date().toISOString();
-          job.currentAction = 'Interrupted (server restarted)';
-          dirty = true;
-        }
         this.jobs.set(job.id, job);
       }
       this.pruneJobs();
-      if (dirty) this._persistNow();
+      this.reconcileDetachedJobs({ onStartup: true });
     } catch {
       // ignore corrupted store file
     }
@@ -261,6 +452,7 @@ export class AgentJobManager extends EventEmitter {
   }
 
   listJobs({ gameId = null } = {}) {
+    this.reconcileDetachedJobs();
     const arr = Array.from(this.jobs.values()).sort((a, b) =>
       String(b.startedAt).localeCompare(String(a.startedAt))
     );
@@ -269,6 +461,7 @@ export class AgentJobManager extends EventEmitter {
   }
 
   getJob(jobId) {
+    this.reconcileDetachedJobs();
     const j = this.jobs.get(jobId);
     if (!j) return null;
     if (j.logs.length === 0 && j.logPath && fs.existsSync(j.logPath)) {
@@ -279,6 +472,7 @@ export class AgentJobManager extends EventEmitter {
   }
 
   getActiveJobForGame(gameId) {
+    this.reconcileDetachedJobs();
     const active = Array.from(this.jobs.values()).find(
       (j) => j.gameId === gameId && j.status === 'running'
     );
@@ -286,6 +480,7 @@ export class AgentJobManager extends EventEmitter {
   }
 
   getActiveStatusForGame(gameId) {
+    this.reconcileDetachedJobs();
     const active = Array.from(this.jobs.values()).find(
       (j) => j.gameId === gameId && j.status === 'running'
     );
@@ -339,6 +534,7 @@ export class AgentJobManager extends EventEmitter {
       conversationId: job.conversationId || null,
       exitCode: job.exitCode,
       logPath: job.logPath,
+      automationDir: job.automationDir || null,
       ...(includeLogs
         ? { logs: job.logs }
         : { logCount: Math.max(job.logCount || 0, job.logs.length) }),
@@ -412,6 +608,7 @@ export class AgentJobManager extends EventEmitter {
       conversationId: null,
       exitCode: null,
       logPath,
+      automationDir: paths ? paths.automationDir : null,
       logCount: 0,
       logStream,
       logs: [],
@@ -437,6 +634,10 @@ export class AgentJobManager extends EventEmitter {
     const beforeSessionsCount = paths ? listSessionFiles(paths.automationDir).length : 0;
     const beforeRuns = paths ? loadHistoryIndex(paths.automationDir).runs || [] : [];
     const startReleaseId = beforeRuns[beforeRuns.length - 1]?.releaseId || '';
+    const beforeAlertIds =
+      paths && kind === 'iteration'
+        ? new Set((loadInbox(paths.automationDir).alerts || []).map((a) => a.id))
+        : null;
 
     const runAttempt = (attemptPrompt, conversationId = '') => {
       let cmd;
@@ -490,24 +691,41 @@ export class AgentJobManager extends EventEmitter {
       this._persistNow();
       this.emit('job:update', this.serializeJob(job, { includeLogs: false }));
 
+      let stdoutLineRem = '';
+      let stderrLineRem = '';
+      let stdoutBuf = '';
+      let attemptLoggedText = false;
+
+      const processLine = (stream, rawLine) => {
+        if (!rawLine.trim()) return;
+        const parsed = parseOutputLine(cliId, rawLine);
+        if (parsed.conversationId) {
+          lastConvId = parsed.conversationId;
+          job.conversationId = parsed.conversationId;
+        }
+        if (parsed.action) job.currentAction = parsed.action;
+        if (parsed.text) {
+          attemptLoggedText = true;
+          job.latestNote = parsed.text.slice(0, 180);
+          this.appendLog(job, parsed.text, stream);
+        } else if (!parsed.isRawJson) {
+          attemptLoggedText = true;
+          this.appendLog(job, rawLine, stream);
+        }
+      };
+
       const handleChunk = (stream, chunk) => {
-        const lines = chunk.toString('utf8').split(/\r?\n/);
-        for (const rawLine of lines) {
-          if (!rawLine.trim()) continue;
-          const parsed = parseOutputLine(cliId, rawLine);
-          if (parsed.conversationId) {
-            lastConvId = parsed.conversationId;
-            job.conversationId = parsed.conversationId;
-          }
-          if (parsed.action) job.currentAction = parsed.action;
-          if (parsed.text) {
-            if (!parsed.isRawJson || parsed.text.length > 0) {
-              job.latestNote = parsed.text.slice(0, 180);
-            }
-            this.appendLog(job, parsed.text, stream);
-          } else if (!parsed.isRawJson) {
-            this.appendLog(job, rawLine, stream);
-          }
+        const str = chunk.toString('utf8');
+        if (stream === 'stdout' && stdoutBuf.length < MAX_STDOUT_BUFFER) {
+          stdoutBuf += str.slice(0, MAX_STDOUT_BUFFER - stdoutBuf.length);
+        }
+        const combined = (stream === 'stdout' ? stdoutLineRem : stderrLineRem) + str;
+        const parts = combined.split(/\r?\n/);
+        const rem = parts.pop() || '';
+        if (stream === 'stdout') stdoutLineRem = rem;
+        else stderrLineRem = rem;
+        for (const rawLine of parts) {
+          processLine(stream, rawLine);
         }
         this._schedulePersist();
         this.emit('job:update', this.serializeJob(job, { includeLogs: false }));
@@ -522,6 +740,25 @@ export class AgentJobManager extends EventEmitter {
 
       child.on('close', (code) => {
         this.processes.delete(id);
+        if (stdoutLineRem.trim()) processLine('stdout', stdoutLineRem);
+        if (stderrLineRem.trim()) processLine('stderr', stderrLineRem);
+        stdoutLineRem = '';
+        stderrLineRem = '';
+
+        const finalPayload = parseFinalJsonPayload(stdoutBuf);
+        if (finalPayload?.conversationId) {
+          lastConvId = finalPayload.conversationId;
+          job.conversationId = finalPayload.conversationId;
+        }
+        if (finalPayload?.finalText) {
+          const concise = finalPayload.finalText.trim().slice(0, 400);
+          job.latestNote = concise.slice(0, 180);
+          if (!attemptLoggedText) {
+            this.appendLog(job, concise, 'stdout');
+          }
+        }
+        const parsedStatus = finalPayload?.status || null;
+
         job.exitCode = code;
         if (job.cancelled) {
           job.status = 'cancelled';
@@ -547,13 +784,14 @@ export class AgentJobManager extends EventEmitter {
             minEffortMinutes: effortGateOpts.minEffortMinutes ?? cfg.runner?.minEffortMinutes ?? 15,
             sessionCreated: afterCount > beforeSessionsCount,
             latestRunClassification: latestRun?.classification || '',
-            status: code === 0 ? 'SUCCESS' : 'FAILED',
+            status: parsedStatus || (code === 0 ? 'SUCCESS' : 'FAILED'),
             round: job.round,
             maxEffortRounds: effortGateOpts.maxEffortRounds ?? cfg.runner?.maxEffortRounds ?? 6,
             requiredPublishPlatforms,
             published: Boolean(latestRun?.published),
             latestReleaseId: latestRun?.releaseId || '',
             startReleaseId,
+            unpublishedCodeChanges: hasUnpublishedCodeChanges(paths.repoRoot),
           });
           if (gate.action.startsWith('continue_')) {
             job.round += 1;
@@ -562,6 +800,30 @@ export class AgentJobManager extends EventEmitter {
             this.emit('job:update', this.serializeJob(job, { includeLogs: false }));
             runAttempt(gate.prompt, lastConvId);
             return;
+          }
+        }
+
+        if (paths && kind === 'iteration' && beforeAlertIds) {
+          try {
+            const afterAlerts = loadInbox(paths.automationDir).alerts || [];
+            const postedAlert = afterAlerts.some((a) => !beforeAlertIds.has(a.id));
+            if (!postedAlert) {
+              const ok = code === 0;
+              const note = job.latestNote ? `\n\nLast output:\n> ${job.latestNote}` : '';
+              addAlert(
+                {
+                  severity: ok ? 'info' : 'blocker',
+                  title: ok ? 'Agent Run Completed (No Report Posted)' : `Agent Run Failed (exit ${code ?? 'unknown'})`,
+                  summary: ok
+                    ? `Autonomous run via ${cliId} finished cleanly without posting a custom Inbox report.`
+                    : `Autonomous run via ${cliId} exited with code ${code ?? 'unknown'} before posting an Inbox report.`,
+                  body: `**Job**: \`${job.id}\`\n**Agent**: \`${cliId}\`${job.model ? ` (\`${job.model}\`)` : ''}\n**Exit code**: \`${code ?? 'unknown'}\`\n**Log**: \`${job.logPath}\`${note}`,
+                },
+                paths.automationDir
+              );
+            }
+          } catch {
+            // never block job finalization on fallback alert errors
           }
         }
 
@@ -589,8 +851,27 @@ export class AgentJobManager extends EventEmitter {
       } catch {
         // ignore
       }
+      this._persistNow();
+      return { ok: true, id: jobId };
+    }
+    if (job.pid && this.isPidAliveImpl(job.pid)) {
+      try {
+        process.kill(job.pid, 'SIGTERM');
+      } catch {
+        // ignore
+      }
+    }
+    if (!job.pid || !this.isPidAliveImpl(job.pid)) {
+      job.status = 'cancelled';
+      job.finishedAt = new Date().toISOString();
+      job.currentAction = 'Cancelled';
+      this._persistNow();
+      this._syncDetachedWatcher();
+      this.emit('job:update', this.serializeJob(job, { includeLogs: false }));
+      return { ok: true, id: jobId };
     }
     this._persistNow();
+    this._syncDetachedWatcher();
     return { ok: true, id: jobId };
   }
 }

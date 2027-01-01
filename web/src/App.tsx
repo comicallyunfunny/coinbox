@@ -222,6 +222,9 @@ export function App() {
           void refreshActiveGame(gid).catch(() => {});
           void loadAgentStatus(gid, { force: true, silent: true });
         }
+        void api<{ jobs: AgentJob[] }>('/api/agents/jobs')
+          .then((res) => setJobs(res.jobs || []))
+          .catch(() => {});
       }
       sseConnectedOnceRef.current = true;
     });

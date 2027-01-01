@@ -7,8 +7,23 @@ import { AgentJobManager } from '../packages/agents/spawner.mjs';
 import { recomputeTargetsFromHistory } from '../packages/core/adaptive-targets.mjs';
 import { buildRelease } from '../packages/core/build-release.mjs';
 import { captureScreenshot } from '../packages/core/capture-screenshot.mjs';
+import { configureGameCloudflareTrigger } from '../packages/cloudflare/provisioner.mjs';
+import {
+  getCiWorkflowStatus,
+  installCiWorkflow,
+  parseGithubOwnerRepo,
+  removeCiWorkflow,
+} from '../packages/core/ci-workflow.mjs';
+import {
+  getDaemonStatus,
+  installDaemon,
+  startDaemon,
+  stopDaemon,
+  uninstallDaemon,
+} from '../packages/core/daemon.mjs';
 import { loadGameConfig, saveGameConfig } from '../packages/core/game-config.mjs';
-import { initAndPublishGameRepo } from '../packages/core/github-auth.mjs';
+import { getGitStatus } from '../packages/core/git-ops.mjs';
+import { initAndPublishGameRepo, resolveActiveGithubToken } from '../packages/core/github-auth.mjs';
 import { loadHistoryIndex, readSessionReport, recordSession } from '../packages/core/history.mjs';
 import {
   addAlert,
@@ -233,8 +248,39 @@ async function main() {
 
   if (cmd === 'cloudflare') {
     const sub = positional[1] || 'save';
+    if (sub === 'trigger') {
+      const { game } = requireGame(flags.game);
+      const home = getCoinboxHome();
+      const ws = loadWorkspace(home);
+      const secrets = loadSecrets(home);
+      const paths = resolveGamePaths(game);
+      const git = getGitStatus(paths.repoRoot, paths.automationDirName);
+      const repoInfo = parseGithubOwnerRepo(git?.remote || '');
+      const enabled = flags.disable === 'true' ? false : true;
+      const githubToken = secrets.githubToken || resolveActiveGithubToken() || '';
+      const out = await configureGameCloudflareTrigger({
+        game,
+        ws,
+        secrets,
+        coinboxHome: home,
+        enabled,
+        cron: flags.cron || '0 */6 * * *',
+        minPlays: Number(flags['min-plays'] || 10),
+        maxDays: Number(flags['max-days'] || 5),
+        cooldownHours: Number(flags['cooldown-hours'] || 12),
+        githubRepo: flags.repo || repoInfo?.slug || game.cloudflare?.trigger?.githubRepo || '',
+        githubToken,
+      });
+      const target = ws.games.find((g) => g.id === game.id);
+      if (target) {
+        target.cloudflare = { ...(target.cloudflare || {}), trigger: out.trigger };
+        saveWorkspace(ws, home);
+      }
+      process.stdout.write(`${JSON.stringify(out, null, 2)}\n`);
+      return;
+    }
     if (sub !== 'save') {
-      throw new Error(`Unknown cloudflare command: ${sub}. Use: save`);
+      throw new Error(`Unknown cloudflare command: ${sub}. Use: save | trigger`);
     }
     const workerUrl = String(flags['worker-url'] || '').trim().replace(/\/+$/, '');
     if (!/^https?:\/\//i.test(workerUrl)) {
@@ -621,8 +667,65 @@ async function main() {
     return;
   }
 
+  if (cmd === 'daemon') {
+    const sub = positional[1] || 'status';
+    const coinboxRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+    const opts = {
+      coinboxHome: getCoinboxHome(),
+      coinboxRoot,
+      port: Number(flags.port || process.env.PORT || 4310),
+    };
+    let result;
+    if (sub === 'status') result = getDaemonStatus(opts);
+    else if (sub === 'install') result = installDaemon(opts);
+    else if (sub === 'uninstall') result = uninstallDaemon(opts);
+    else if (sub === 'start') result = startDaemon(opts);
+    else if (sub === 'stop') result = stopDaemon(opts);
+    else throw new Error(`Unknown daemon command: ${sub}. Use: status | install | uninstall | start | stop`);
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+    return;
+  }
+
+  if (cmd === 'ci') {
+    const sub = positional[1] || 'status';
+    const { game, paths } = requireGame(flags.game);
+    const home = getCoinboxHome();
+    const ws = loadWorkspace(home);
+    const secrets = loadSecrets(home);
+    const config = loadGameConfig(paths.automationDir);
+    const git = getGitStatus(paths.repoRoot, paths.automationDirName);
+    if (sub === 'status') {
+      process.stdout.write(
+        `${JSON.stringify(getCiWorkflowStatus({ game, paths, config, ws, secrets, git, coinboxHome: home }), null, 2)}\n`
+      );
+      return;
+    }
+    if (sub === 'init' || sub === 'install') {
+      const res = installCiWorkflow({
+        game,
+        paths,
+        config,
+        ws,
+        secrets,
+        git,
+        coinboxHome: home,
+        cliId: flags.cli || '',
+        model: flags.model || '',
+        enableCloudflareDispatch: flags['no-cloudflare-dispatch'] !== 'true',
+        syncSecrets: flags['no-secrets'] !== 'true',
+      });
+      process.stdout.write(`${JSON.stringify(res, null, 2)}\n`);
+      return;
+    }
+    if (sub === 'remove' || sub === 'uninstall') {
+      process.stdout.write(`${JSON.stringify(removeCiWorkflow({ repoRoot: paths.repoRoot }), null, 2)}\n`);
+      return;
+    }
+    throw new Error(`Unknown ci command: ${sub}. Use: status | init | remove`);
+  }
+
   throw new Error(
-    `Unknown command: ${cmd}. Use serve | init | portals | run | report | revert | targets | context | gate | inbox | record-session | release | screenshot | replay | mcp | telemetry-server | cloudflare | watch | git`
+    `Unknown command: ${cmd}. Use serve | init | portals | run | report | revert | targets | daemon | ci | context | gate | inbox | record-session | release | screenshot | replay | mcp | telemetry-server | cloudflare | watch | git`
   );
 }
 

@@ -5,9 +5,9 @@ compatibility_date = "2025-12-01"
 [vars]
 SERVICE_NAME = "{{SERVICE_NAME}}"
 INGEST_KEY = "{{INGEST_KEY}}"
-GAME_KEYS = '{{GAME_KEYS}}'
+GAME_KEYS = '{{GAME_KEYS}}'{{DISPATCH_VARS}}
 
 [[d1_databases]]
 binding = "DB"
 database_name = "{{D1_DATABASE_NAME}}"
-database_id = "{{D1_DATABASE_ID}}"
+database_id = "{{D1_DATABASE_ID}}"{{CRON_TRIGGERS}}

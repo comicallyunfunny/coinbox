@@ -101,6 +101,7 @@ export function createDefaultGameConfig({
       cron: '0 22 * * *',
       timezone: tz,
       human: 'Daily at 10:00 PM',
+      catchUpMissed: true,
     },
     commands: {
       test: detectedScripts.test ? 'npm test' : '',

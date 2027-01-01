@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ChevronDown, ChevronRight, GitBranch, Github, Loader2, Save, Trash2 } from 'lucide-react';
 import { GithubConnectCard } from '../components/GithubConnectCard';
+import { ScheduleAutomationCard } from '../components/ScheduleAutomationCard';
 import { api } from '../lib/api';
 import type { AgentJob, GameStatePayload, GithubAuthStatus, SetupStatus } from '../types';
 
@@ -24,7 +25,6 @@ export function SettingsAgentsPage({
   const [cfgText, setCfgText] = useState('');
   const [showRawConfig, setShowRawConfig] = useState(false);
   const [customPrompt, setCustomPrompt] = useState('');
-  const [schedEnabled, setSchedEnabled] = useState(Boolean(setup.scheduler?.enabled));
   const [confirmUnregister, setConfirmUnregister] = useState(false);
   const [ghStatus, setGhStatus] = useState<GithubAuthStatus | null>(setup.github || null);
   const [privateRepo, setPrivateRepo] = useState(true);
@@ -87,17 +87,6 @@ export function SettingsAgentsPage({
       });
       await onRefreshAll();
       onToast('Saved game configuration.');
-    } catch (err: any) {
-      onToast(err.message, true);
-    }
-  };
-
-  const toggleScheduler = async (next: boolean) => {
-    setSchedEnabled(next);
-    try {
-      await api('/api/setup/scheduler', { method: 'POST', body: JSON.stringify({ enabled: next }) });
-      await onRefreshAll();
-      onToast(next ? 'Scheduler enabled.' : 'Scheduler paused.');
     } catch (err: any) {
       onToast(err.message, true);
     }
@@ -228,18 +217,17 @@ export function SettingsAgentsPage({
         )}
       </div>
 
+      <ScheduleAutomationCard
+        gameState={gameState}
+        setup={setup}
+        onRefreshAll={onRefreshAll}
+        onToast={onToast}
+      />
+
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <div className="crt-card rounded-xl p-5">
-          <h2 className="font-display text-sm font-semibold text-white">Automation &amp; One-Off Tasks</h2>
-          <label className="mt-3 flex items-center gap-2 text-xs text-[#CBD5E1]">
-            <input
-              type="checkbox"
-              checked={schedEnabled}
-              onChange={(e) => void toggleScheduler(e.target.checked)}
-            />
-            Enable scheduled runs and platform watchers
-          </label>
-          <form onSubmit={spawnCustom} className="mt-4 space-y-2.5">
+          <h2 className="font-display text-sm font-semibold text-white">One-Off Agent Task</h2>
+          <form onSubmit={spawnCustom} className="mt-3 space-y-2.5">
             <label htmlFor="custom-task" className="sr-only">
               One-off task prompt
             </label>

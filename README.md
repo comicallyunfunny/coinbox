@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/coinbox-hero.svg" alt="Coinbox — Level up your AI-made web games—automatically." width="100%" />
+  <img src="docs/assets/coinbox-banner.png" alt="Coinbox — Level up your AI-made web games—automatically." width="100%" />
 </p>
 
 <h3 align="center">Level up your AI-made web games—automatically.</h3>
@@ -11,39 +11,33 @@
 
 ---
 
-## Sample Before / After Patch Notes Receipt
+## Visual Before / After Patch Notes
 
-Every autonomous pass writes a concrete receipt to your Inbox — complete with the replay drop-off that triggered it, the measured A/B delta, and a one-click revert command.
+Every autonomous pass writes a concrete receipt to your Inbox — complete with the replay finding that triggered it, the measured A/B delta, side-by-side Before/After screenshots, the code diff, and a one-click revert.
 
-> **Run:** `run-0014` · **Build:** `v0.4.2` · **Commit:** `a1b2c3d` · **Status:** A/B Winner
->
-> **Reconstructed Replay Drop-Off**
-> ```text
-> 00:00.0  game_ready (viewport 390×844)
-> 00:08.2  wave_1_cleared
-> 00:14.0  wave_2_started  (burstCount: 6 enemies spawned simultaneously)
-> 00:18.4  player_died → session_end  ← 24% of bounces occurred here
-> ```
->
-> **A/B Test Delta (`wave2_pacing`)** — *42 sessions measured*
->
-> | Metric | `control` | `smooth_wave2` | Delta | Target |
-> | --- | ---: | ---: | ---: | --- |
-> | Bounce Rate | 29.4% | **20.1%** | **-9.3 pp** | `< 25%` |
-> | Avg Playtime | 6.8 min | **8.9 min** | **+2.1 min** | `> 8 min` |
-> | Ad Shows / Play | 2.6 | **3.2** | **+0.6** | `> 3.0` |
->
-> **Diff**
-> ```diff
-> --- a/src/spawner.ts
-> +++ b/src/spawner.ts
-> -  wave2: { burstCount: 6, intervalMs: 900 },
-> +  wave2: { burstCount: 3, intervalMs: 1200 },
-> ```
->
-> **Revert:** `coinbox revert a1b2c3d --game star-hopper` (or click **Revert** in the Inbox UI)
+<p align="center">
+  <img src="docs/assets/screenshot-patch-reader.png" alt="Coinbox Before / After Patch Notes reader showing A/B winner, diff, side-by-side screenshots, and one-click revert" width="100%" />
+</p>
 
-Open the full sample files in [`examples/star-hopper/patch-notes-sample.html`](examples/star-hopper/patch-notes-sample.html) and [`examples/star-hopper/patch-notes-sample.md`](examples/star-hopper/patch-notes-sample.md).
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <p align="center"><strong>Inbox &amp; Directives</strong></p>
+      <img src="docs/assets/screenshot-inbox.png" alt="Coinbox Inbox with patch notes feed and pending directives" width="100%" />
+    </td>
+    <td width="50%" valign="top">
+      <p align="center"><strong>Metrics &amp; Rising Targets</strong></p>
+      <img src="docs/assets/screenshot-metrics.png" alt="Coinbox Metrics dashboard with Playgama baseline and adaptive rising targets" width="100%" />
+    </td>
+  </tr>
+</table>
+
+<p align="center"><strong>Multi-Portal Publishing &amp; Approval Watchers</strong></p>
+<p align="center">
+  <img src="docs/assets/screenshot-platforms.png" alt="Coinbox Platforms page showing Playgama 4-phase approval tracker, GamePix review queue, GX.games direct publish, and GameDistribution" width="100%" />
+</p>
+
+Open the sample receipt files in [`examples/star-hopper/patch-notes-sample.html`](examples/star-hopper/patch-notes-sample.html) and [`examples/star-hopper/patch-notes-sample.md`](examples/star-hopper/patch-notes-sample.md).
 
 ---
 
@@ -52,7 +46,7 @@ Open the full sample files in [`examples/star-hopper/patch-notes-sample.html`](e
 Requires **Node.js 22+**. Works with any AI coding CLI you already use (`claude`, `codex`, `gemini`, `agy`, `opencode`, or a custom command).
 
 ```bash
-git clone https://github.com/your-org/coinbox.git
+git clone https://github.com/comicallyunfunny/coinbox.git
 cd coinbox
 npm install
 npm run build
@@ -98,8 +92,18 @@ flowchart LR
 | `coinbox revert <alertId\|commit> [--apply]` | Queue a safe revert directive in Inbox, or pass `--apply` to run `git revert --no-edit`. |
 | `coinbox targets [--game <id>] [--set key=val]` | View active rising targets or set a metric target. |
 | `coinbox watch [--game <id>] [--platform <id>]` | Run portal approval & rejection watchers. |
+| `coinbox daemon [status\|install\|uninstall]` | Install a user-level background service (`systemd --user`, `launchd`, or Windows Task Scheduler) with sleep-aware catch-up. |
+| `coinbox ci [status\|init\|remove] [--game <id>]` | Generate `.github/workflows/coinbox-nightly.yml` and sync BYOK secrets for free unattended GitHub Actions runs. |
+| `coinbox cloudflare trigger [--game <id>]` | Enable an event-driven Cloudflare Cron Trigger that dispatches GitHub Actions once enough new plays arrive. |
 | `coinbox mcp [--test]` | Run the Coinbox stdio MCP server (or self-test all tools). |
 | `coinbox git publish [--game <id>]` | Initialize an isolated `.git` repo and optionally push to GitHub. |
+
+### Zero-Server Scheduling
+
+You don't need a VPS to run Coinbox automatically:
+1. **Local Background Service (`coinbox daemon install`)** — keeps Coinbox running across terminal closes and reboots, with sleep-aware catch-up for missed runs. Works with every CLI and browser-cookie portal.
+2. **GitHub Actions (`coinbox ci init`)** — runs scheduled passes on GitHub's free Linux runners (2,000 min/month private, unlimited public) while your laptop is off, using BYOK API-key CLIs.
+3. **Cloudflare Event-Driven Trigger (`coinbox cloudflare trigger`)** — a free Cloudflare Worker Cron checks D1 play counts and dispatches GitHub Actions only when `plays >= minPlays` (default `10`) or `maxDays` (default `5`) have elapsed.
 
 ---
 

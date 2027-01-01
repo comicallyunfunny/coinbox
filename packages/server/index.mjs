@@ -21,6 +21,7 @@ import {
 } from '../agents/mcp-installer.mjs';
 import { detectInstalledAgents, testAgentCli } from '../agents/registry.mjs';
 import {
+  configureGameCloudflareTrigger,
   generateWranglerBundle,
   provisionAndDeployWorker,
   updateWorkerGameKeys,
@@ -31,6 +32,19 @@ import {
   WranglerLoginManager,
 } from '../cloudflare/wrangler-auth.mjs';
 import { recomputeTargetsFromHistory } from '../core/adaptive-targets.mjs';
+import {
+  getCiWorkflowStatus,
+  installCiWorkflow,
+  parseGithubOwnerRepo,
+  removeCiWorkflow,
+} from '../core/ci-workflow.mjs';
+import {
+  getDaemonStatus,
+  installDaemon,
+  startDaemon,
+  stopDaemon,
+  uninstallDaemon,
+} from '../core/daemon.mjs';
 import { loadGameConfig, saveGameConfig } from '../core/game-config.mjs';
 import { getGitStatus, pushInbox, syncRepo } from '../core/git-ops.mjs';
 import { GithubAuthManager, initAndPublishGameRepo, resolveActiveGithubToken } from '../core/github-auth.mjs';
@@ -43,7 +57,7 @@ import {
   setAlertAck,
 } from '../core/inbox.mjs';
 import { readActiveExperiments } from '../core/prepare-context.mjs';
-import { CoinboxScheduler, getNextRunPreview } from '../core/scheduler.mjs';
+import { CoinboxScheduler, formatScheduleHuman, getNextRunPreview } from '../core/scheduler.mjs';
 import { evaluateTrafficGate } from '../core/traffic-gate.mjs';
 import {
   browseDirectory,
@@ -410,6 +424,9 @@ export function createCoinboxServer({
   fetchAgentStatus = null,
   githubAuthManager = null,
   initGitRepoImpl = null,
+  daemonOps = null,
+  ciOps = null,
+  cloudflareTriggerFn = null,
 } = {}) {
   const home = getCoinboxHome(coinboxHome);
   const pgTelemetry = playgamaTelemetry || {
@@ -417,6 +434,19 @@ export function createCoinboxServer({
     listPlaygamaApplications,
     lockBaselineLiveCutoff,
   };
+  const dOps = daemonOps || {
+    getDaemonStatus,
+    installDaemon,
+    uninstallDaemon,
+    startDaemon,
+    stopDaemon,
+  };
+  const cOps = ciOps || {
+    getCiWorkflowStatus,
+    installCiWorkflow,
+    removeCiWorkflow,
+  };
+  const triggerFn = cloudflareTriggerFn || configureGameCloudflareTrigger;
   const jobManager = new AgentJobManager({
     spawnImpl,
     storePath: path.join(home, 'agent-jobs.json'),
@@ -560,6 +590,8 @@ export function createCoinboxServer({
   };
 
   const scheduler = new CoinboxScheduler({
+    statePath: path.join(home, 'scheduler-state.json'),
+    isGameBusy: (gid) => Boolean(jobManager.getActiveJobForGame(gid)),
     loadGames: async () => {
       const ws = loadWorkspace(home);
       if (!ws.scheduler?.enabled) return [];
@@ -597,7 +629,27 @@ export function createCoinboxServer({
         return sendJson(res, 200, {
           ...buildMaskedSetupStatus(home),
           github: githubAuth.checkStatus(),
+          daemon: dOps.getDaemonStatus({ coinboxHome: home, coinboxRoot: COINBOX_ROOT }),
+          schedulerState: scheduler.getState(),
         });
+      }
+
+      if (req.method === 'GET' && pathname === '/api/daemon/status') {
+        return sendJson(res, 200, dOps.getDaemonStatus({ coinboxHome: home, coinboxRoot: COINBOX_ROOT }));
+      }
+      if (req.method === 'POST' && pathname === '/api/daemon/install') {
+        const body = await readRequestBody(req).catch(() => ({}));
+        const port = Number(body?.port || 4310);
+        return sendJson(res, 200, dOps.installDaemon({ coinboxHome: home, coinboxRoot: COINBOX_ROOT, port }));
+      }
+      if (req.method === 'POST' && pathname === '/api/daemon/uninstall') {
+        return sendJson(res, 200, dOps.uninstallDaemon({ coinboxHome: home, coinboxRoot: COINBOX_ROOT }));
+      }
+      if (req.method === 'POST' && pathname === '/api/daemon/start') {
+        return sendJson(res, 200, dOps.startDaemon({ coinboxHome: home, coinboxRoot: COINBOX_ROOT }));
+      }
+      if (req.method === 'POST' && pathname === '/api/daemon/stop') {
+        return sendJson(res, 200, dOps.stopDaemon({ coinboxHome: home, coinboxRoot: COINBOX_ROOT }));
       }
 
       if (req.method === 'GET' && pathname === '/api/setup/github/status') {
@@ -1176,6 +1228,159 @@ export function createCoinboxServer({
           const next = body.config && typeof body.config === 'object' ? body.config : body;
           saveGameConfig(next, found.paths.automationDir);
           return sendJson(res, 200, { ok: true, config: next });
+        }
+      }
+
+      const gameScheduleMatch = pathname.match(/^\/api\/games\/([^/]+)\/schedule$/);
+      if (req.method === 'PUT' && gameScheduleMatch) {
+        const found = getGameOrFail(gameScheduleMatch[1]);
+        if (!found) return sendJson(res, 404, { error: 'Game not found' });
+        const body = await readRequestBody(req);
+        const config = loadGameConfig(found.paths.automationDir);
+        const prev = config.schedule || {};
+        const cron = String(body.cron ?? prev.cron ?? '0 22 * * *').trim() || '0 22 * * *';
+        const timezone = String(body.timezone ?? prev.timezone ?? 'UTC').trim() || 'UTC';
+        const enabled = typeof body.enabled === 'boolean' ? body.enabled : Boolean(prev.enabled);
+        const catchUpMissed = typeof body.catchUpMissed === 'boolean' ? body.catchUpMissed : prev.catchUpMissed !== false;
+        const human = String(body.human || formatScheduleHuman(cron)).trim();
+        config.schedule = { ...prev, enabled, cron, timezone, human, catchUpMissed };
+        saveGameConfig(config, found.paths.automationDir);
+        if (enabled && !found.ws.scheduler?.enabled) {
+          found.ws.scheduler = { ...(found.ws.scheduler || {}), enabled: true };
+          saveWorkspace(found.ws, home);
+        }
+        return sendJson(res, 200, {
+          ok: true,
+          schedule: config.schedule,
+          nextRunAt: enabled ? getNextRunPreview(cron, timezone) : null,
+          globalSchedulerEnabled: Boolean(found.ws.scheduler?.enabled),
+        });
+      }
+
+      const ciStatusMatch = pathname.match(/^\/api\/games\/([^/]+)\/ci\/status$/);
+      if (req.method === 'GET' && ciStatusMatch) {
+        const found = getGameOrFail(ciStatusMatch[1]);
+        if (!found) return sendJson(res, 404, { error: 'Game not found' });
+        const config = loadGameConfig(found.paths.automationDir);
+        const secrets = loadSecrets(home);
+        const git = getGitStatus(found.paths.repoRoot, found.paths.automationDirName);
+        return sendJson(
+          res,
+          200,
+          cOps.getCiWorkflowStatus({
+            game: found.game,
+            paths: found.paths,
+            config,
+            ws: found.ws,
+            secrets,
+            git,
+            coinboxHome: home,
+          })
+        );
+      }
+
+      const ciInstallMatch = pathname.match(/^\/api\/games\/([^/]+)\/ci\/install$/);
+      if (req.method === 'POST' && ciInstallMatch) {
+        const found = getGameOrFail(ciInstallMatch[1]);
+        if (!found) return sendJson(res, 404, { error: 'Game not found' });
+        const body = await readRequestBody(req).catch(() => ({}));
+        const config = loadGameConfig(found.paths.automationDir);
+        const secrets = loadSecrets(home);
+        const git = getGitStatus(found.paths.repoRoot, found.paths.automationDirName);
+        const result = cOps.installCiWorkflow({
+          game: found.game,
+          paths: found.paths,
+          config,
+          ws: found.ws,
+          secrets,
+          git,
+          coinboxHome: home,
+          cliId: body?.cliId || '',
+          model: body?.model || '',
+          cronUtc: body?.cronUtc || '',
+          enableSchedule: body?.enableSchedule !== false,
+          enableCloudflareDispatch: body?.enableCloudflareDispatch !== false,
+          syncSecrets: body?.syncSecrets !== false,
+        });
+        return sendJson(res, 200, result);
+      }
+
+      const ciDeleteMatch = pathname.match(/^\/api\/games\/([^/]+)\/ci$/);
+      if (req.method === 'DELETE' && ciDeleteMatch) {
+        const found = getGameOrFail(ciDeleteMatch[1]);
+        if (!found) return sendJson(res, 404, { error: 'Game not found' });
+        return sendJson(res, 200, cOps.removeCiWorkflow({ repoRoot: found.paths.repoRoot }));
+      }
+
+      const cfTriggerMatch = pathname.match(/^\/api\/games\/([^/]+)\/cloudflare\/trigger$/);
+      if (cfTriggerMatch) {
+        const found = getGameOrFail(cfTriggerMatch[1]);
+        if (!found) return sendJson(res, 404, { error: 'Game not found' });
+        const cf = found.game.cloudflare || {};
+        if (req.method === 'GET') {
+          const git = getGitStatus(found.paths.repoRoot, found.paths.automationDirName);
+          const repoInfo = parseGithubOwnerRepo(git?.remote || '');
+          let live = null;
+          const secrets = loadSecrets(home);
+          if (cf.workerUrl && secrets.mcpSecret) {
+            try {
+              const r = await cloudflareFetch(`${cf.workerUrl}/api/v1/dispatch/status`, {
+                headers: { Authorization: `Bearer ${secrets.mcpSecret}` },
+              });
+              if (r.ok) live = await r.json();
+            } catch {
+              live = null;
+            }
+          }
+          return sendJson(res, 200, {
+            ok: true,
+            workerConfigured: Boolean(cf.workerUrl && cf.workerName),
+            workerUrl: cf.workerUrl || null,
+            githubRepo: repoInfo?.slug || cf.trigger?.githubRepo || null,
+            trigger: cf.trigger || {
+              enabled: false,
+              cron: '0 */6 * * *',
+              minPlays: 10,
+              maxDays: 5,
+              cooldownHours: 12,
+              githubRepo: repoInfo?.slug || null,
+            },
+            live,
+          });
+        }
+        if (req.method === 'POST') {
+          const body = await readRequestBody(req).catch(() => ({}));
+          const secrets = loadSecrets(home);
+          const git = getGitStatus(found.paths.repoRoot, found.paths.automationDirName);
+          const repoInfo = parseGithubOwnerRepo(git?.remote || '');
+          const githubToken =
+            String(body.githubToken || '').trim() ||
+            secrets.githubToken ||
+            resolveActiveGithubToken() ||
+            '';
+          const out = await triggerFn({
+            game: found.game,
+            ws: found.ws,
+            secrets,
+            coinboxHome: home,
+            enabled: body.enabled !== false,
+            cron: body.cron || '0 */6 * * *',
+            minPlays: body.minPlays ?? 10,
+            maxDays: body.maxDays ?? 5,
+            cooldownHours: body.cooldownHours ?? 12,
+            githubRepo: body.githubRepo || repoInfo?.slug || cf.trigger?.githubRepo || '',
+            githubToken,
+            fetchImpl: cloudflareFetch,
+          });
+          const targetGame = found.ws.games.find((g) => g.id === found.game.id);
+          if (targetGame) {
+            targetGame.cloudflare = {
+              ...(targetGame.cloudflare || {}),
+              trigger: out.trigger,
+            };
+            saveWorkspace(found.ws, home);
+          }
+          return sendJson(res, 200, out);
         }
       }
 
@@ -2061,6 +2266,7 @@ export function createCoinboxServer({
 
   server.on('close', () => {
     scheduler.stop();
+    jobManager.dispose?.();
     githubAuth.cancelLogin?.();
     void platformAuth.cancelAll?.();
     for (const c of sseClients) {

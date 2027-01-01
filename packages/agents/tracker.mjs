@@ -409,6 +409,21 @@ function transcriptMatchesGame(sampleText, { repoPath = '', gameName = '', gameS
   return false;
 }
 
+function readFirstEntryTimestampMs(headText) {
+  if (!headText) return 0;
+  const firstLine = String(headText)
+    .split(/\r?\n/)
+    .find((l) => l.trim().startsWith('{'));
+  if (!firstLine) return 0;
+  try {
+    const entry = JSON.parse(firstLine);
+    const ts = Date.parse(entry?.created_at || '');
+    return Number.isFinite(ts) ? ts : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function readActiveTranscriptTail({
   brainDir = path.join(os.homedir(), '.gemini', 'antigravity-cli', 'brain'),
   conversationId = '',
@@ -455,24 +470,30 @@ export function readActiveTranscriptTail({
       return top ? readTailLines(top.tf, top.size, 65536, 40) : '';
     }
 
+    const isStartedTooEarly = (head) => {
+      if (!(startedAtMs > 0)) return false;
+      const firstTs = readFirstEntryTimestampMs(head);
+      return firstTs > 0 && Math.abs(nowMs - firstTs) < 24 * 3600 * 1000 && firstTs < startedAtMs - 120_000;
+    };
+
     for (const c of inspected) {
-      const head = readFileSlice(c.tf, 0, Math.min(8192, c.size));
-      const tail = readTailLines(c.tf, c.size, 65536, 40);
-      if (transcriptMatchesGame(`${head}\n${tail}`, { repoPath, gameName, gameSlug })) {
-        return tail;
+      const head = readFileSlice(c.tf, 0, Math.min(12288, c.size));
+      if (isStartedTooEarly(head)) continue;
+      if (transcriptMatchesGame(head, { repoPath, gameName, gameSlug })) {
+        return readTailLines(c.tf, c.size, 65536, 40);
       }
     }
 
     if (allowUnmatchedFallback && startedAtMs > 0) {
-      const top = inspected.find((c) => c.mtimeMs >= startedAtMs - 5_000);
-      if (top) {
-        const head = readFileSlice(top.tf, 0, Math.min(8192, top.size));
-        const tail = readTailLines(top.tf, top.size, 65536, 40);
+      for (const top of inspected) {
+        if (top.mtimeMs < startedAtMs - 5_000) continue;
+        const head = readFileSlice(top.tf, 0, Math.min(12288, top.size));
+        if (isStartedTooEarly(head)) continue;
         // Only fall back if it doesn't obviously point to a different repo path
         const repoBase = repoPath ? path.basename(normalizeDir(repoPath)) : '';
         const otherRepoMatch = head.match(/\/(?:repo|games|projects)\/([A-Za-z0-9._-]+)/);
         if (!otherRepoMatch || !repoBase || otherRepoMatch[1] === repoBase) {
-          return tail;
+          return readTailLines(top.tf, top.size, 65536, 40);
         }
       }
     }

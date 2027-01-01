@@ -105,6 +105,59 @@ export interface SetupStatus {
     pollIntervalSec: number;
   };
   github?: GithubAuthStatus;
+  daemon?: DaemonStatus;
+}
+
+export interface DaemonStatus {
+  ok: boolean;
+  supported: boolean;
+  backend: 'systemd' | 'launchd' | 'schtasks' | 'unsupported';
+  installed: boolean;
+  running: boolean;
+  unitPath: string | null;
+  logPath: string | null;
+  port: number;
+  detail: string;
+  fallbackHint?: string | null;
+}
+
+export interface CiWorkflowStatus {
+  ok: boolean;
+  installed: boolean;
+  workflowPath: string;
+  relativePath: string;
+  repoSlug: string | null;
+  hasGithubRemote: boolean;
+  defaultCli: string;
+  cliSupportedInCi: boolean;
+  effectiveCli: string;
+  supportedClis: string[];
+  cronUtc: string;
+  hasCloudflareDispatchTrigger: boolean;
+  availableSecrets: string[];
+  missingSecrets: string[];
+}
+
+export interface CloudflareTriggerStatus {
+  ok: boolean;
+  workerConfigured: boolean;
+  workerUrl: string | null;
+  githubRepo: string | null;
+  trigger: {
+    enabled: boolean;
+    cron: string;
+    minPlays: number;
+    maxDays: number;
+    cooldownHours: number;
+    githubRepo: string | null;
+    updatedAt?: string;
+  };
+  live?: {
+    configured: boolean;
+    playsSinceLastDispatch: number;
+    lastDispatchAt: string | null;
+    daysSinceLastDispatch: number;
+  } | null;
 }
 
 export interface AlertOutcome {

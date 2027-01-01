@@ -7,10 +7,12 @@ export function buildIterationPrompt({
   startEpoch = Math.floor(Date.now() / 1000),
 }) {
   const autoDir = game.automationDirName || '.coinbox';
-  const enabledPlatforms = (config.platforms || [])
-    .filter((p) => p.enabled)
+  const enabledList = (config.platforms || []).filter((p) => p.enabled);
+  const preAuthList = enabledList.filter((p) => p.preAuthorizedPublish);
+  const enabledPlatforms = enabledList
     .map((p) => `${p.name || p.id}${p.preAuthorizedPublish ? ' (pre-authorized publish)' : ''}`)
     .join(', ');
+  const branch = config.git?.branch || 'main';
 
   if (dryRun) {
     return [
@@ -23,9 +25,22 @@ export function buildIterationPrompt({
     ].join('\n');
   }
 
-  return [
+  const lines = [
     `You are running as a fully autonomous, unattended agent improving "${game.name}" (gameId: ${game.id}).`,
     `The developer is NOT present to answer questions. Invest genuine, thorough engineering effort (minimum ${minEffortMinutes} minutes, start epoch ${startEpoch}). Never sleep or pad time.`,
+  ];
+
+  if (preAuthList.length > 0) {
+    const names = preAuthList.map((p) => p.name || p.id).join(', ');
+    lines.push(
+      '',
+      '## Standing Consent (Pre-Authorized Publishing)',
+      `- The developer has granted full standing permission to publish passing builds to: **${names}**.`,
+      '- Do NOT pause or ask for interactive confirmation on Playgama MCP or other pre-authorized portals once checks pass.',
+    );
+  }
+
+  lines.push(
     '',
     '## Phase 1 — Context & Directives',
     `1. Run \`${coinboxBin} context --game ${game.id}\`.`,
@@ -49,17 +64,24 @@ export function buildIterationPrompt({
     `- Capture matching after screenshots if visual.`,
     '',
     '## Phase 5 — Publish (Enabled Pre-Authorized Platforms)',
+    `- Pre-publish effort check: compare \`date +%s\` against start epoch \`${startEpoch}\`. If fewer than ${minEffortMinutes} minutes have elapsed (and you are not hard-blocked), return to Phase 2/3 for deeper analysis and ship additional meaningful improvements before publishing.`,
     enabledPlatforms
       ? `- Follow each enabled platform playbook to publish passing build(s): ${enabledPlatforms}.`
       : `- No platforms enabled yet; skip publishing cleanly.`,
     '',
     '## Phase 6 — Record Session, Alert Inbox, Commit & Push',
-    `- Write full session report to \`${autoDir}/history/sessions/<run-id>-<YYYY-MM-DD>.md\`.`,
-    `- Record run metadata via \`${coinboxBin} record-session --game ${game.id} --run-id <run-id> --version <ver> --session-file ... --classification <minor|major|skipped|blocked> ...\`.`,
-    `- Always post a detailed Inbox message via \`${coinboxBin} inbox add --game ${game.id} --severity <info|major|blocker> ...\`, attaching \`--screenshots\` for visual changes.`,
-    `- Backfill measured impact on earlier Inbox messages via \`${coinboxBin} inbox add-outcome <alert-id> ...\`.`,
-    `- Commit changes (never commit secrets, \`.runtime/\`, \`logs/\`, \`node_modules/\`, or build archives), tag \`v<ver>\` if published, and push if a git remote is configured.`,
-  ].join('\n');
+    `1. Write a full session report to \`${autoDir}/history/sessions/<run-id>-<YYYY-MM-DD>.md\`.`,
+    `2. Record run metadata with explicit metrics & publish IDs:`,
+    `   \`${coinboxBin} record-session --game ${game.id} --run-id <run-id> --date <YYYY-MM-DD> --version <X.Y.Z> --session-file ${autoDir}/history/sessions/<run-id>-<YYYY-MM-DD>.md --classification <minor|major|skipped|blocked> --summary "<1-line summary>" --published <true|false> --commit <short-sha-or-pending> --archive-id <id> --release-id <id> --ads <num> --playtime-min <num> --bounce-pct <num> --retention-pct <num-or-na> --sessions <int> --users <int> --errors <int> --notes "<watch note>"\``,
+    `3. Commit your changes cleanly (never commit secrets, \`.runtime/\`, \`logs/\`, \`node_modules/\`, or build archives) and capture \`git rev-parse --short HEAD\`.`,
+    `4. ALWAYS post a detailed Inbox message with \`--body-file\` (never leave the body empty!). Save markdown to \`/tmp/inbox-msg-<run-id>.md\` containing these 4 sections: \`## What We Found\`, \`## Why We Made These Changes\`, \`## What Changed\`, \`## What to Watch Next\`. Then run:`,
+    `   \`${coinboxBin} inbox add --game ${game.id} --severity <major|info|blocker> --title "<clear title>" --summary "<1-2 line preview>" --why "<short rationale>" --body-file /tmp/inbox-msg-<run-id>.md --run <run-id> --version <X.Y.Z> --commit <short-sha> --files "<comma-separated paths>" --revert "git revert --no-edit <short-sha>"\` (include \`--screenshots "Label=path,..."\` whenever anything changed visually).`,
+    `5. Backfill measured impact on earlier Inbox messages when post-change telemetry exists via \`${coinboxBin} inbox add-outcome <alert-id> --game ${game.id} --run <run-id> --version <ver> --kind <ab_test|before_after> --verdict <win|loss|mixed|inconclusive> --headline "..." --details "..."\`.`,
+    `6. Update \`record-session\` with \`--commit <short-sha>\`, commit the index/inbox update, tag \`v<X.Y.Z>\` if published, and if a git remote is configured run \`git pull --rebase origin ${branch} && git push origin ${branch} --tags\`.`,
+    `7. Finish immediately after outputting a concise final run summary.`,
+  );
+
+  return lines.join('\n');
 }
 
 export function buildCloudflareSetupPrompt({

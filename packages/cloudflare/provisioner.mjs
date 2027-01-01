@@ -111,6 +111,7 @@ export async function uploadWorkerScript({
   telemetrySalt,
   mcpSecret,
   defaultIngestKey = '',
+  dispatchConfig = null,
   fetchImpl = fetch,
 }) {
   const bindings = [
@@ -126,6 +127,20 @@ export async function uploadWorkerScript({
   }
   if (mcpSecret) {
     bindings.push({ type: 'secret_text', name: 'MCP_SECRET', text: String(mcpSecret) });
+  }
+  if (dispatchConfig && dispatchConfig.githubRepo) {
+    if (dispatchConfig.gameId) {
+      bindings.push({ type: 'plain_text', name: 'DISPATCH_GAME_ID', text: String(dispatchConfig.gameId) });
+    }
+    bindings.push(
+      { type: 'plain_text', name: 'GITHUB_DISPATCH_REPO', text: String(dispatchConfig.githubRepo) },
+      { type: 'plain_text', name: 'DISPATCH_MIN_PLAYS', text: String(Math.max(1, Number(dispatchConfig.minPlays || 10))) },
+      { type: 'plain_text', name: 'DISPATCH_MAX_DAYS', text: String(Math.max(1, Number(dispatchConfig.maxDays || 5))) },
+      { type: 'plain_text', name: 'DISPATCH_COOLDOWN_HOURS', text: String(Math.max(1, Number(dispatchConfig.cooldownHours || 12))) }
+    );
+    if (dispatchConfig.githubToken) {
+      bindings.push({ type: 'secret_text', name: 'GITHUB_DISPATCH_TOKEN', text: String(dispatchConfig.githubToken) });
+    }
   }
 
   const metadata = {
@@ -271,14 +286,176 @@ export function generateWranglerBundle(outDir, opts = {}) {
     fs.writeFileSync(path.join(dir, filename), content, 'utf8');
   }
   fs.copyFileSync(path.join(TEMPLATE_DIR, 'schema.sql'), path.join(dir, 'schema.sql'));
+  const dispatchVars = opts.dispatchVars && typeof opts.dispatchVars === 'object'
+    ? Object.entries(opts.dispatchVars)
+        .filter(([, v]) => v !== undefined && v !== null && String(v) !== '')
+        .map(([k, v]) => `\n${k} = ${JSON.stringify(String(v))}`)
+        .join('')
+    : '';
+  const crons = Array.isArray(opts.crons) ? opts.crons.map((c) => String(c || '').trim()).filter(Boolean) : [];
+  const cronSection = crons.length > 0 ? `\n\n[triggers]\ncrons = ${JSON.stringify(crons)}` : '';
+
   const tmpl = fs.readFileSync(path.join(TEMPLATE_DIR, 'wrangler.toml.tmpl'), 'utf8');
   const rendered = tmpl
     .replace('{{WORKER_NAME}}', opts.workerName || 'game-diagnostics')
     .replace('{{SERVICE_NAME}}', opts.serviceName || 'game-diagnostics-server')
     .replace('{{INGEST_KEY}}', opts.defaultIngestKey || '')
     .replace('{{GAME_KEYS}}', JSON.stringify(opts.gameKeys || {}))
+    .replace('{{DISPATCH_VARS}}', dispatchVars)
     .replace('{{D1_DATABASE_NAME}}', opts.d1DatabaseName || 'game-diagnostics-db')
-    .replace('{{D1_DATABASE_ID}}', opts.d1DatabaseId || 'REPLACE_WITH_D1_DATABASE_ID');
+    .replace('{{D1_DATABASE_ID}}', opts.d1DatabaseId || 'REPLACE_WITH_D1_DATABASE_ID')
+    .replace('{{CRON_TRIGGERS}}', cronSection);
   fs.writeFileSync(path.join(dir, 'wrangler.toml'), rendered, 'utf8');
   return { outDir: dir, files: [...Object.keys(modules), 'schema.sql', 'wrangler.toml'] };
+}
+
+export async function configureWorkerCronTrigger({
+  apiToken,
+  accountId,
+  workerName,
+  crons = ['0 */6 * * *'],
+  fetchImpl = fetch,
+}) {
+  const token = String(apiToken || '').trim();
+  if (!token) throw new Error('Cloudflare API token is required');
+  if (!accountId) throw new Error('Cloudflare accountId is required');
+  if (!workerName) throw new Error('Cloudflare workerName is required');
+  const schedules = (Array.isArray(crons) ? crons : [])
+    .map((c) => String(c || '').trim())
+    .filter(Boolean)
+    .map((cron) => ({ cron }));
+  return cfRequest(`/accounts/${accountId}/workers/scripts/${encodeURIComponent(workerName)}/schedules`, {
+    token,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(schedules),
+    fetchImpl,
+  });
+}
+
+export async function configureGameCloudflareTrigger({
+  game,
+  ws = {},
+  secrets = {},
+  coinboxHome,
+  enabled = true,
+  cron = '0 */6 * * *',
+  minPlays = 10,
+  maxDays = 5,
+  cooldownHours = 12,
+  githubRepo = '',
+  githubToken = '',
+  fetchImpl = fetch,
+  execImpl = execFileSync,
+}) {
+  const cf = game?.cloudflare || {};
+  if (!cf.workerName || !cf.workerUrl) {
+    throw new Error('Deploy a dedicated Cloudflare Worker for this game before enabling the event-driven trigger.');
+  }
+  const cleanCron = String(cron || '0 */6 * * *').trim();
+  const cleanMinPlays = Math.max(1, Number(minPlays || 10));
+  const cleanMaxDays = Math.max(1, Number(maxDays || 5));
+  const cleanCooldownHours = Math.max(1, Number(cooldownHours || 12));
+  const cleanRepo = String(githubRepo || '').trim();
+
+  if (enabled && !cleanRepo) {
+    throw new Error('A GitHub remote (owner/repo) is required for the Cloudflare dispatch trigger.');
+  }
+
+  const dispatchConfig = enabled
+    ? {
+        gameId: game.id,
+        githubRepo: cleanRepo,
+        githubToken: String(githubToken || '').trim(),
+        minPlays: cleanMinPlays,
+        maxDays: cleanMaxDays,
+        cooldownHours: cleanCooldownHours,
+      }
+    : null;
+
+  const accountId = cf.accountId || ws?.cloudflare?.accountId || '';
+  const d1DatabaseId = cf.d1DatabaseId || '';
+  const gameKeys = game?.appKey ? { [game.appKey]: game.id } : {};
+
+  let mode = 'rest_api';
+  if (secrets?.cloudflareApiToken && accountId && d1DatabaseId) {
+    await uploadWorkerScript({
+      token: secrets.cloudflareApiToken,
+      accountId,
+      workerName: cf.workerName,
+      serviceName: cf.serviceName || `${cf.workerName}-server`,
+      d1DatabaseId,
+      gameKeys,
+      telemetrySalt: secrets.telemetrySalt,
+      mcpSecret: secrets.mcpSecret,
+      dispatchConfig,
+      fetchImpl,
+    });
+    await configureWorkerCronTrigger({
+      apiToken: secrets.cloudflareApiToken,
+      accountId,
+      workerName: cf.workerName,
+      crons: enabled ? [cleanCron] : [],
+      fetchImpl,
+    });
+  } else {
+    mode = 'wrangler';
+    if (!coinboxHome) {
+      throw new Error('No Cloudflare API token or coinboxHome directory available to deploy trigger.');
+    }
+    const workerDir = path.join(coinboxHome, 'cloudflare-workers', game.id);
+    generateWranglerBundle(workerDir, {
+      workerName: cf.workerName,
+      serviceName: cf.serviceName || `${cf.workerName}-server`,
+      d1DatabaseName: cf.d1DatabaseName || `${cf.workerName}-db`,
+      d1DatabaseId: d1DatabaseId || 'REPLACE_WITH_D1_DATABASE_ID',
+      gameKeys,
+      dispatchVars: enabled
+        ? {
+            DISPATCH_GAME_ID: game.id,
+            GITHUB_DISPATCH_REPO: cleanRepo,
+            DISPATCH_MIN_PLAYS: cleanMinPlays,
+            DISPATCH_MAX_DAYS: cleanMaxDays,
+            DISPATCH_COOLDOWN_HOURS: cleanCooldownHours,
+          }
+        : null,
+      crons: enabled ? [cleanCron] : [],
+    });
+    const env = {
+      ...process.env,
+      WRANGLER_HIDE_BANNER: 'true',
+      ...(accountId ? { CLOUDFLARE_ACCOUNT_ID: accountId } : {}),
+    };
+    if (enabled && githubToken) {
+      execImpl('npx', ['wrangler', 'secret', 'put', 'GITHUB_DISPATCH_TOKEN'], {
+        cwd: workerDir,
+        env,
+        input: String(githubToken),
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe'],
+        timeout: 30_000,
+      });
+    }
+    execImpl('npx', ['wrangler', 'deploy'], {
+      cwd: workerDir,
+      env,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 60_000,
+    });
+  }
+
+  return {
+    ok: true,
+    mode,
+    trigger: {
+      enabled: Boolean(enabled),
+      cron: cleanCron,
+      minPlays: cleanMinPlays,
+      maxDays: cleanMaxDays,
+      cooldownHours: cleanCooldownHours,
+      githubRepo: enabled ? cleanRepo : null,
+      updatedAt: new Date().toISOString(),
+    },
+  };
 }
