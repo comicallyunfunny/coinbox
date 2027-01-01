@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Star Hopper — Patch Notes (run-0014 · v0.4.2)</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        background: #0b0e14;
+        color: #f3f5f9;
+        font-family: Inter, system-ui, sans-serif;
+        padding: 40px 20px;
+      }
+      .card {
+        max-width: 760px;
+        margin: 0 auto;
+        background: #12161f;
+        border: 1px solid #222b3c;
+        border-radius: 16px;
+        padding: 28px;
+      }
+      .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+      .badge {
+        background: rgba(34, 197, 94, 0.16);
+        color: #4ade80;
+        font-family: ui-monospace, monospace;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 4px 10px;
+        border-radius: 999px;
+      }
+      h1 { font-size: 22px; margin-top: 6px; letter-spacing: -0.02em; }
+      .meta { color: #8e99af; font-family: ui-monospace, monospace; font-size: 12px; margin-top: 6px; }
+      .kpis {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin: 22px 0;
+      }
+      .kpi {
+        background: #0b0e14;
+        border: 1px solid #1e2534;
+        border-radius: 12px;
+        padding: 14px;
+      }
+      .kpi .label { color: #8e99af; font-size: 11px; }
+      .kpi .val { font-family: ui-monospace, monospace; font-size: 24px; font-weight: 700; color: #22c55e; margin-top: 6px; }
+      .kpi .sub { color: #6b768c; font-family: ui-monospace, monospace; font-size: 11px; margin-top: 4px; }
+      h2 { font-size: 13px; color: #cbd5e1; margin: 20px 0 8px; }
+      pre {
+        background: #080b10;
+        border: 1px solid #1e2534;
+        border-radius: 10px;
+        padding: 14px;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        line-height: 1.55;
+        overflow-x: auto;
+      }
+      .del { color: #f87171; }
+      .add { color: #4ade80; }
+      .hi { color: #f5b700; }
+      .revert {
+        margin-top: 20px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        flex-wrap: wrap;
+        border-top: 1px solid #1e2534;
+        padding-top: 16px;
+        font-family: ui-monospace, monospace;
+        font-size: 12px;
+        color: #cbd5e1;
+      }
+      .revert code { color: #f5b700; }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="top">
+        <span class="meta">INBOX RECEIPT · run-0014 · v0.4.2 · commit a1b2c3d</span>
+        <span class="badge">A/B WINNER</span>
+      </div>
+      <h1>Wave 2 spawn curve tuned (smooth_wave2)</h1>
+      <p class="meta">Experiment: wave2_pacing · 42 sessions measured · Playgama + Direct Web</p>
+
+      <div class="kpis">
+        <div class="kpi">
+          <div class="label">Bounce Rate (target &lt; 25%)</div>
+          <div class="val">20.1%</div>
+          <div class="sub">was 29.4% (-9.3 pp)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Avg Playtime (target &gt; 8 min)</div>
+          <div class="val">8.9m</div>
+          <div class="sub">was 6.8m (+2.1 min)</div>
+        </div>
+        <div class="kpi">
+          <div class="label">Ad Shows / Play (target &gt; 3.0)</div>
+          <div class="val">3.2</div>
+          <div class="sub">was 2.6 (+0.6)</div>
+        </div>
+      </div>
+
+      <h2>Reconstructed Replay Drop-Off (sess_demo_0184)</h2>
+      <pre>00:00.0  game_ready (viewport 390×844)
+00:08.2  wave_1_cleared
+00:14.0  wave_2_started  (burstCount: 6, intervalMs: 900)
+<span class="hi">00:18.4  player_died     ← 24% of bounces occurred here</span>
+00:18.6  session_end</pre>
+
+      <h2>Code Diff</h2>
+      <pre>--- a/index.html
++++ b/index.html
+   wave1: { burstCount: 2, intervalMs: 1400 },
+<span class="del">-  wave2: { burstCount: 6, intervalMs: 900 },</span>
+<span class="add">+  wave2: { burstCount: 3, intervalMs: 1200 }, // smooth_wave2 tuning</span></pre>
+
+      <div class="revert">
+        <span>One-click revert: <code>coinbox revert a1b2c3d --game star-hopper</code></span>
+      </div>
+    </main>
+  </body>
+</html>

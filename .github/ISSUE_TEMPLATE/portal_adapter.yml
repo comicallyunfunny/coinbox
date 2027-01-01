@@ -1,0 +1,34 @@
+name: New Portal Adapter
+description: Propose or request support for a web game portal adapter.
+labels: ["portal-adapter"]
+body:
+  - type: input
+    id: portal
+    attributes:
+      label: Portal Name & Developer URL
+      placeholder: "e.g. Example Portal — https://developers.example.com"
+    validations:
+      required: true
+  - type: dropdown
+    id: review_type
+    attributes:
+      label: Review / Approval Flow
+      options:
+        - Direct publish (no approval gate)
+        - Manual review (single gate)
+        - Multi-phase review (e.g. QA → Qualification → Moderation)
+        - Unknown
+    validations:
+      required: true
+  - type: input
+    id: auth_method
+    attributes:
+      label: Authentication Method
+      placeholder: "OAuth / API key / browser session"
+  - type: textarea
+    id: notes
+    attributes:
+      label: SDK & Audit Notes
+      description: Build requirements, archive format, forbidden SDK overlaps, or rejection email/dashboard format.
+    validations:
+      required: true

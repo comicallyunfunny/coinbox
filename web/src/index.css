@@ -1,0 +1,107 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Space Grotesk", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --color-cb-bg: #0B0E14;
+  --color-cb-surface: #12161F;
+  --color-cb-elevated: #181E2B;
+  --color-cb-well: #080B10;
+  --color-cb-border: #222B3C;
+  --color-cb-hairline: #1E2534;
+  --color-cb-gold: #F5B700;
+  --color-cb-green: #22C55E;
+}
+
+:root {
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    background-color: #0B0E14;
+    color: #F3F5F9;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    caret-color: #F5B700;
+  }
+
+  ::selection {
+    background-color: rgba(245, 183, 0, 0.24);
+    color: #FFFFFF;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+
+  :focus-visible {
+    outline: 2px solid #F5B700;
+    outline-offset: 2px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #242C3D #0B0E14;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: #0B0E14;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: #242C3D;
+    border-radius: 9999px;
+    border: 2px solid #0B0E14;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: #36435C;
+  }
+}
+
+.crt-card {
+  background-color: #12161F;
+  border: 1px solid #222B3C;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+.highscore-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.025em;
+}
+
+@keyframes pulseLive {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@keyframes pulseWork {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+.dot-live {
+  animation: pulseLive 2.2s ease-in-out infinite;
+}
+
+.dot-work {
+  animation: pulseWork 1.6s ease-in-out infinite;
+}

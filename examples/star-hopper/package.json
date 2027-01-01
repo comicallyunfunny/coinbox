@@ -1,0 +1,10 @@
+{
+  "name": "star-hopper-example",
+  "version": "0.4.2",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node -e \"const fs=require('fs');fs.mkdirSync('dist',{recursive:true});fs.copyFileSync('index.html','dist/index.html');console.log('Built dist/index.html');\"",
+    "test": "node -e \"const fs=require('fs');const html=fs.readFileSync('index.html','utf8');if(!html.includes('<canvas'))process.exit(1);const r=JSON.parse(fs.readFileSync('replay-sample.json','utf8'));if(!Array.isArray(r.chunks)||!r.chunks.length)process.exit(1);console.log('star-hopper example checks passed');\""
+  }
+}
