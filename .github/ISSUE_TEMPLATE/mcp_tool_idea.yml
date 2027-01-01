@@ -1,0 +1,28 @@
+name: MCP Tool Idea
+description: Suggest a new read-only MCP tool for telemetry, replays, experiments, or portals.
+labels: ["mcp", "enhancement"]
+body:
+  - type: input
+    id: tool_name
+    attributes:
+      label: Proposed Tool Name
+      placeholder: "e.g. get_level_funnel"
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What agent question does this answer?
+      description: Explain how this tool helps autonomous tuning passes make better decisions.
+    validations:
+      required: true
+  - type: textarea
+    id: schema
+    attributes:
+      label: Suggested Inputs & Output Shape
+      render: json
+      placeholder: |
+        {
+          "inputs": { "gameId": "string", "dateFrom": "YYYY-MM-DD" },
+          "outputs": { "stages": [] }
+        }

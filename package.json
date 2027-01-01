@@ -1,0 +1,63 @@
+{
+  "name": "coinbox",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "description": "FOSS BYOK AI automation tool, telemetry backend, and Inbox dashboard for web games",
+  "keywords": [
+    "gamedev",
+    "cloudflare",
+    "mcp",
+    "ai-agents",
+    "web-games",
+    "byok",
+    "telemetry",
+    "ab-testing"
+  ],
+  "files": [
+    "bin",
+    "packages",
+    "dist-ui",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "SECURITY.md",
+    ".env.example",
+    "docs",
+    "examples"
+  ],
+  "bin": {
+    "coinbox": "./bin/coinbox.mjs"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "start": "node bin/coinbox.mjs serve",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test tests/*.test.mjs",
+    "telemetry:server": "node packages/telemetry/local-server.mjs"
+  },
+  "dependencies": {
+    "@fontsource/inter": "^6.0.3",
+    "@fontsource/jetbrains-mono": "^6.0.3",
+    "@fontsource/space-grotesk": "^6.0.2",
+    "lucide-react": "^0.511.0",
+    "playwright-core": "^1.50.1",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.6",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.6",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

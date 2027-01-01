@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Star Hopper — Coinbox Example Game</title>
+    <style>
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      body {
+        background: #0b0e14;
+        color: #f3f5f9;
+        font-family: Inter, system-ui, sans-serif;
+        display: flex;
+        min-height: 100vh;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 12px;
+      }
+      canvas {
+        border: 1px solid #222b3c;
+        border-radius: 12px;
+        background: #12161f;
+        max-width: 96vw;
+      }
+      .hud { font-family: ui-monospace, monospace; font-size: 13px; color: #8e99af; }
+      .hud strong { color: #f5b700; }
+    </style>
+  </head>
+  <body>
+    <canvas id="game" width="640" height="360"></canvas>
+    <div class="hud">Score: <strong id="score">0</strong> · Wave: <strong id="wave">1</strong> · Press Space / Tap to jump</div>
+    <script>
+      const canvas = document.getElementById('game');
+      const ctx = canvas.getContext('2d');
+      const scoreEl = document.getElementById('score');
+      const waveEl = document.getElementById('wave');
+
+      const WAVE_CONFIG = {
+        wave1: { burstCount: 2, intervalMs: 1400 },
+        wave2: { burstCount: 3, intervalMs: 1200 }, // smooth_wave2 tuning
+      };
+
+      let player = { x: 80, y: 260, vy: 0, grounded: true };
+      let obstacles = [];
+      let score = 0;
+      let wave = 1;
+      let lastSpawn = 0;
+      let gameOver = false;
+
+      function jump() {
+        if (gameOver) {
+          player = { x: 80, y: 260, vy: 0, grounded: true };
+          obstacles = [];
+          score = 0;
+          wave = 1;
+          gameOver = false;
+          return;
+        }
+        if (player.grounded) {
+          player.vy = -12;
+          player.grounded = false;
+        }
+      }
+
+      window.addEventListener('keydown', (e) => { if (e.code === 'Space') { e.preventDefault(); jump(); } });
+      canvas.addEventListener('pointerdown', jump);
+
+      function step(ts) {
+        const cfg = wave === 1 ? WAVE_CONFIG.wave1 : WAVE_CONFIG.wave2;
+        if (!gameOver) {
+          if (ts - lastSpawn > cfg.intervalMs) {
+            lastSpawn = ts;
+            obstacles.push({ x: canvas.width + 20, y: 274, w: 20, h: 26, speed: 4 + wave * 0.6 });
+          }
+          player.vy += 0.65;
+          player.y += player.vy;
+          if (player.y >= 260) { player.y = 260; player.vy = 0; player.grounded = true; }
+          for (const o of obstacles) {
+            o.x -= o.speed;
+            if (o.x < player.x + 26 && o.x + o.w > player.x && player.y + 40 > o.y) {
+              gameOver = true;
+            }
+          }
+          obstacles = obstacles.filter((o) => {
+            if (o.x + o.w < 0) { score += 10; wave = score >= 60 ? 2 : 1; return false; }
+            return true;
+          });
+        }
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = '#1e2534';
+        ctx.fillRect(0, 300, canvas.width, 60);
+        ctx.fillStyle = '#f5b700';
+        ctx.fillRect(player.x, player.y, 26, 40);
+        ctx.fillStyle = '#f43f5e';
+        for (const o of obstacles) ctx.fillRect(o.x, o.y, o.w, o.h);
+        if (gameOver) {
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 20px Inter, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('Game Over — Space or Tap to Retry', canvas.width / 2, 160);
+        }
+        scoreEl.textContent = String(score);
+        waveEl.textContent = String(wave);
+        requestAnimationFrame(step);
+      }
+      requestAnimationFrame(step);
+    </script>
+  </body>
+</html>

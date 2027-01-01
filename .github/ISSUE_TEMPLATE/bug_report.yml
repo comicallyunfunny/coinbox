@@ -1,0 +1,33 @@
+name: Bug Report
+description: Report a bug in Coinbox CLI, dashboard, scheduler, or telemetry server.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Concise description of the bug and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `coinbox ...`
+        2. Click ...
+        3. See error ...
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "OS, Node.js version, Coinbox version (e.g. v0.1.0), agent CLI"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs (redact API keys & tokens!)
+      render: text

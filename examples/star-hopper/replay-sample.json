@@ -1,0 +1,34 @@
+{
+  "ok": true,
+  "sessionRef": "sess_demo_0184",
+  "userRef": "usr_demo_a7",
+  "platform": "playgama",
+  "gameVersion": "0.4.1",
+  "abGroup": "wave2_pacing:control",
+  "init": {
+    "seed": 419201,
+    "viewport": { "w": 390, "h": 844 },
+    "devicePixelRatio": 2,
+    "startedAtMs": 1798761600000,
+    "events": [
+      { "offsetMs": 0, "kind": "system", "name": "game_ready", "data": { "loadMs": 820 } },
+      { "offsetMs": 8200, "kind": "custom", "name": "wave_1_cleared", "data": { "score": 60 } },
+      { "offsetMs": 14000, "kind": "custom", "name": "wave_2_started", "data": { "burstCount": 6, "intervalMs": 900 } },
+      { "offsetMs": 18400, "kind": "custom", "name": "player_died", "data": { "wave": 2, "cause": "obstacle_burst" } },
+      { "offsetMs": 18650, "kind": "system", "name": "session_end", "data": { "bounced": true } }
+    ]
+  },
+  "chunks": [
+    {
+      "seq": 0,
+      "events": [
+        { "t": 1200, "type": "pointerdown", "x": 195, "y": 510 },
+        { "t": 2650, "type": "pointerdown", "x": 195, "y": 510 },
+        { "t": 4100, "type": "pointerdown", "x": 195, "y": 510 },
+        { "t": 14550, "type": "pointerdown", "x": 195, "y": 510 },
+        { "t": 15900, "type": "pointerdown", "x": 195, "y": 510 },
+        { "t": 18350, "type": "pointerdown", "x": 195, "y": 510 }
+      ]
+    }
+  ]
+}
