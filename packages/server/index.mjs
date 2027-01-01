@@ -1244,6 +1244,21 @@ export function createCoinboxServer({
         const catchUpMissed = typeof body.catchUpMissed === 'boolean' ? body.catchUpMissed : prev.catchUpMissed !== false;
         const human = String(body.human || formatScheduleHuman(cron)).trim();
         config.schedule = { ...prev, enabled, cron, timezone, human, catchUpMissed };
+
+        let minEffortMinutes = Number(config.runner?.minEffortMinutes ?? config.guardrails?.minEffortMinutes ?? 15);
+        if (body.minEffortMinutes !== undefined && body.minEffortMinutes !== null && body.minEffortMinutes !== '') {
+          const parsed = Number(body.minEffortMinutes);
+          if (Number.isFinite(parsed)) {
+            minEffortMinutes = Math.max(0, Math.min(120, Math.round(parsed)));
+            config.runner = { ...(config.runner || {}), minEffortMinutes };
+            config.guardrails = {
+              ...(config.guardrails || {}),
+              minEffortMinutes,
+              requireIntenseEffort: minEffortMinutes > 0,
+            };
+          }
+        }
+
         saveGameConfig(config, found.paths.automationDir);
         if (enabled && !found.ws.scheduler?.enabled) {
           found.ws.scheduler = { ...(found.ws.scheduler || {}), enabled: true };
@@ -1252,6 +1267,7 @@ export function createCoinboxServer({
         return sendJson(res, 200, {
           ok: true,
           schedule: config.schedule,
+          minEffortMinutes,
           nextRunAt: enabled ? getNextRunPreview(cron, timezone) : null,
           globalSchedulerEnabled: Boolean(found.ws.scheduler?.enabled),
         });

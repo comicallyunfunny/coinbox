@@ -4,6 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { buildIterationPrompt } from '../packages/agents/prompts.mjs';
+import { loadGameConfig } from '../packages/core/game-config.mjs';
 import {
   configureWorkerCronTrigger,
   generateWranglerBundle,
@@ -381,14 +383,36 @@ test('server exposes schedule, daemon, CI workflow, and Cloudflare trigger endpo
     const schedRes = await fetch(`${baseUrl}/api/games/${encodeURIComponent(game.id)}/schedule`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled: true, cron: '0 2 * * *', timezone: 'UTC', catchUpMissed: true }),
+      body: JSON.stringify({ enabled: true, cron: '0 2 * * *', timezone: 'UTC', catchUpMissed: true, minEffortMinutes: 25 }),
     });
     assert.equal(schedRes.status, 200);
     const schedBody = await schedRes.json();
     assert.equal(schedBody.ok, true);
     assert.equal(schedBody.schedule.human, 'Daily at 2:00 AM');
+    assert.equal(schedBody.minEffortMinutes, 25);
     assert.equal(schedBody.globalSchedulerEnabled, true);
     assert.ok(schedBody.nextRunAt);
+    const cfg25 = loadGameConfig(path.join(repo, '.coinbox'));
+    assert.equal(cfg25.runner.minEffortMinutes, 25);
+    assert.equal(cfg25.guardrails.minEffortMinutes, 25);
+    assert.equal(cfg25.guardrails.requireIntenseEffort, true);
+
+    // 0 minutes persists cleanly and omits the minimum-time clock from prompt
+    const zeroRes = await fetch(`${baseUrl}/api/games/${encodeURIComponent(game.id)}/schedule`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ minEffortMinutes: 0 }),
+    });
+    assert.equal(zeroRes.status, 200);
+    assert.equal((await zeroRes.json()).minEffortMinutes, 0);
+    const cfg0 = loadGameConfig(path.join(repo, '.coinbox'));
+    assert.equal(cfg0.runner.minEffortMinutes, 0);
+    assert.equal(cfg0.guardrails.minEffortMinutes, 0);
+    assert.equal(cfg0.guardrails.requireIntenseEffort, false);
+
+    const zeroPrompt = buildIterationPrompt({ game, config: cfg0, minEffortMinutes: 0, dryRun: false });
+    assert.match(zeroPrompt, /no minimum time floor/);
+    assert.equal(/Pre-publish effort check/.test(zeroPrompt), false);
 
     const dRes = await fetch(`${baseUrl}/api/daemon/install`, { method: 'POST' });
     assert.equal((await dRes.json()).running, true);

@@ -25,9 +25,14 @@ export function buildIterationPrompt({
     ].join('\n');
   }
 
+  const hasMinEffort = Number.isFinite(Number(minEffortMinutes)) && Number(minEffortMinutes) > 0;
+  const effMinutes = hasMinEffort ? Math.round(Number(minEffortMinutes)) : 0;
+
   const lines = [
     `You are running as a fully autonomous, unattended agent improving "${game.name}" (gameId: ${game.id}).`,
-    `The developer is NOT present to answer questions. Invest genuine, thorough engineering effort (minimum ${minEffortMinutes} minutes, start epoch ${startEpoch}). Never sleep or pad time.`,
+    hasMinEffort
+      ? `The developer is NOT present to answer questions. Invest genuine, thorough engineering effort (minimum ${effMinutes} minutes, start epoch ${startEpoch}). Never sleep or pad time.`
+      : `The developer is NOT present to answer questions. Invest genuine, thorough engineering effort (no minimum time floor — finish as soon as improvements are verified, published, and recorded).`,
   ];
 
   if (preAuthList.length > 0) {
@@ -64,7 +69,9 @@ export function buildIterationPrompt({
     `- Capture matching after screenshots if visual.`,
     '',
     '## Phase 5 — Publish (Enabled Pre-Authorized Platforms)',
-    `- Pre-publish effort check: compare \`date +%s\` against start epoch \`${startEpoch}\`. If fewer than ${minEffortMinutes} minutes have elapsed (and you are not hard-blocked), return to Phase 2/3 for deeper analysis and ship additional meaningful improvements before publishing.`,
+    ...(hasMinEffort
+      ? [`- Pre-publish effort check: compare \`date +%s\` against start epoch \`${startEpoch}\`. If fewer than ${effMinutes} minutes have elapsed (and you are not hard-blocked), return to Phase 2/3 for deeper analysis and ship additional meaningful improvements before publishing.`]
+      : []),
     enabledPlatforms
       ? `- Follow each enabled platform playbook to publish passing build(s): ${enabledPlatforms}.`
       : `- No platforms enabled yet; skip publishing cleanly.`,

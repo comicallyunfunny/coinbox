@@ -474,7 +474,11 @@ async function main() {
     const dryRun = flags['dry-run'] === 'true';
     const cliId = flags.cli || ws.agent?.defaultCli || 'claude';
     const model = flags.model || ws.agent?.models?.[cliId] || '';
-    const minEff = dryRun ? 0 : Number(flags['min-effort-minutes'] || config.runner?.minEffortMinutes || 15);
+    const rawMinEff =
+      flags['min-effort-minutes'] !== undefined
+        ? Number(flags['min-effort-minutes'])
+        : Number(config.runner?.minEffortMinutes ?? config.guardrails?.minEffortMinutes ?? 15);
+    const minEff = dryRun ? 0 : (Number.isFinite(rawMinEff) ? Math.max(0, Math.round(rawMinEff)) : 15);
     const coinboxRoot = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
     const prompt = buildIterationPrompt({

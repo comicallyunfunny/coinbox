@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Loader2 } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { SubagentDrawer } from './components/SubagentDrawer';
 import { Topbar } from './components/Topbar';
@@ -28,6 +29,8 @@ export function App() {
   const [toast, setToast] = useState<{ msg: string; isError: boolean } | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [pushing, setPushing] = useState(false);
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
+  const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
   const agentFetchInFlightRef = useRef(false);
   const wasAgentActiveRef = useRef<{ gameId: string | null; active: boolean }>({
@@ -140,35 +143,43 @@ export function App() {
   );
 
   const loadWorkspace = useCallback(async (selectId?: string) => {
-    const [setupRes, gamesRes, jobsRes] = await Promise.all([
-      api<SetupStatus>('/api/setup/status'),
-      api<{ games: GameEntry[]; activeGameId: string | null }>('/api/games'),
-      api<{ jobs: AgentJob[] }>('/api/agents/jobs'),
-    ]);
-    setSetup(setupRes);
-    setGames(gamesRes.games || []);
-    setJobs(jobsRes.jobs || []);
-    const targetId = selectId || gamesRes.activeGameId || gamesRes.games?.[0]?.id || null;
-    if (wasAgentActiveRef.current.gameId !== targetId) {
-      wasAgentActiveRef.current = { gameId: targetId, active: false };
+    setWorkspaceError(null);
+    try {
+      const [setupRes, gamesRes, jobsRes] = await Promise.all([
+        api<SetupStatus>('/api/setup/status'),
+        api<{ games: GameEntry[]; activeGameId: string | null }>('/api/games'),
+        api<{ jobs: AgentJob[] }>('/api/agents/jobs'),
+      ]);
+      setSetup(setupRes);
+      setGames(gamesRes.games || []);
+      setJobs(jobsRes.jobs || []);
+      const targetId = selectId || gamesRes.activeGameId || gamesRes.games?.[0]?.id || null;
+      if (wasAgentActiveRef.current.gameId !== targetId) {
+        wasAgentActiveRef.current = { gameId: targetId, active: false };
+      }
+      setActiveGameId(targetId);
+      activeGameIdRef.current = targetId;
+      if (!targetId) {
+        setGameState(null);
+        setAgentStatus(null);
+        setPage('setup');
+        return;
+      }
+      const [st, ast] = await Promise.all([
+        api<GameStatePayload>(`/api/games/${encodeURIComponent(targetId)}/state`),
+        api<AgentStatus>(`/api/agents/status/${encodeURIComponent(targetId)}`),
+      ]);
+      lastStateFetchAtRef.current = Date.now();
+      wasAgentActiveRef.current = { gameId: targetId, active: Boolean(ast?.active) };
+      setGameState(st);
+      gameStateRef.current = st;
+      setAgentStatus(ast);
+    } catch (err: any) {
+      setWorkspaceError(err?.message || 'Failed to connect to Coinbox server.');
+      throw err;
+    } finally {
+      setWorkspaceLoading(false);
     }
-    setActiveGameId(targetId);
-    activeGameIdRef.current = targetId;
-    if (!targetId) {
-      setGameState(null);
-      setAgentStatus(null);
-      setPage('setup');
-      return;
-    }
-    const [st, ast] = await Promise.all([
-      api<GameStatePayload>(`/api/games/${encodeURIComponent(targetId)}/state`),
-      api<AgentStatus>(`/api/agents/status/${encodeURIComponent(targetId)}`),
-    ]);
-    lastStateFetchAtRef.current = Date.now();
-    wasAgentActiveRef.current = { gameId: targetId, active: Boolean(ast?.active) };
-    setGameState(st);
-    gameStateRef.current = st;
-    setAgentStatus(ast);
   }, []);
 
   useEffect(() => {
@@ -342,6 +353,49 @@ export function App() {
   const unreadCount = (gameState?.inbox?.alerts || []).filter((a) => !a.acknowledged).length;
   const activeJobsCount = jobs.filter((j) => j.status === 'running').length;
 
+  if (workspaceLoading && !setup && !gameState) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center bg-[#0B0E14] px-6 text-[#F3F5F9]">
+        <img
+          src="/coinbox-wordmark.png"
+          alt="Coinbox"
+          className="h-10 w-auto select-none"
+        />
+        <div className="mt-6 flex items-center gap-2.5 text-sm font-medium text-[#CBD5E1]">
+          <Loader2 className="h-4 w-4 animate-spin text-[#F5B700]" />
+          <span>Loading your workspace…</span>
+        </div>
+        <p className="mt-1.5 text-xs text-[#6B768C]">
+          Syncing agents, telemetry, and game history
+        </p>
+      </div>
+    );
+  }
+
+  if (!workspaceLoading && workspaceError && !setup && !gameState) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center bg-[#0B0E14] px-6 text-center text-[#F3F5F9]">
+        <img
+          src="/coinbox-wordmark.png"
+          alt="Coinbox"
+          className="h-10 w-auto select-none"
+        />
+        <div className="mt-6 text-sm font-semibold text-white">Couldn’t connect to Coinbox</div>
+        <p className="mt-1.5 max-w-sm text-xs text-[#8E99AF]">{workspaceError}</p>
+        <button
+          type="button"
+          onClick={() => {
+            setWorkspaceLoading(true);
+            void loadWorkspace().catch((err) => showToast(err.message, true));
+          }}
+          className="mt-5 rounded-lg bg-[#F5B700] px-4 py-2 text-xs font-semibold text-[#0B0E14] transition hover:bg-[#FFCA28]"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-screen overflow-hidden bg-[#0B0E14] text-[#F3F5F9]">
       <Sidebar
@@ -399,13 +453,20 @@ export function App() {
           )}
 
           {page !== 'setup' && !gameState && (
-            <div className="crt-card rounded-xl p-8 text-center text-sm text-[#8E99AF]">
-              Add a game in{' '}
-              <button onClick={() => setPage('setup')} className="font-semibold text-[#F5B700] hover:underline">
-                Setup
-              </button>{' '}
-              to get started.
-            </div>
+            workspaceLoading || activeGameId ? (
+              <div className="flex items-center justify-center gap-2.5 py-20 text-sm text-[#8E99AF]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#F5B700]" />
+                <span>Loading game workspace…</span>
+              </div>
+            ) : (
+              <div className="crt-card rounded-xl p-8 text-center text-sm text-[#8E99AF]">
+                Add a game in{' '}
+                <button onClick={() => setPage('setup')} className="font-semibold text-[#F5B700] hover:underline">
+                  Setup
+                </button>{' '}
+                to get started.
+              </div>
+            )
           )}
 
           {page === 'inbox' && gameState && (

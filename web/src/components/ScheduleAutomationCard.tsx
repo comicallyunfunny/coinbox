@@ -63,9 +63,16 @@ export function ScheduleAutomationCard({
   const initialCron = String(sched.cron || '0 22 * * *');
   const isPreset = SCHEDULE_PRESETS.some((p) => p.id !== 'custom' && p.id === initialCron);
 
+  const initialMinEffort = Number(
+    gameState.config?.runner?.minEffortMinutes ?? gameState.config?.guardrails?.minEffortMinutes ?? 15
+  );
+
   const [enabled, setEnabled] = useState(Boolean(sched.enabled));
   const [preset, setPreset] = useState(isPreset ? initialCron : 'custom');
   const [customCron, setCustomCron] = useState(initialCron);
+  const [minEffortMinutes, setMinEffortMinutes] = useState(
+    Number.isFinite(initialMinEffort) ? initialMinEffort : 15
+  );
   const [catchUpMissed, setCatchUpMissed] = useState(sched.catchUpMissed !== false);
   const [nextRunAt, setNextRunAt] = useState<string | null>(null);
   const [savingSched, setSavingSched] = useState(false);
@@ -85,11 +92,15 @@ export function ScheduleAutomationCard({
 
   useEffect(() => {
     const c = String(gameState.config?.schedule?.cron || '0 22 * * *');
+    const eff = Number(
+      gameState.config?.runner?.minEffortMinutes ?? gameState.config?.guardrails?.minEffortMinutes ?? 15
+    );
     setEnabled(Boolean(gameState.config?.schedule?.enabled));
     setCatchUpMissed(gameState.config?.schedule?.catchUpMissed !== false);
     setCustomCron(c);
+    setMinEffortMinutes(Number.isFinite(eff) ? eff : 15);
     setPreset(SCHEDULE_PRESETS.some((p) => p.id !== 'custom' && p.id === c) ? c : 'custom');
-  }, [gameId, gameState.config?.schedule]);
+  }, [gameId, gameState.config?.schedule, gameState.config?.runner?.minEffortMinutes, gameState.config?.guardrails?.minEffortMinutes]);
 
   const loadStatuses = useCallback(async () => {
     const [dRes, cRes, tRes] = await Promise.all([
@@ -132,11 +143,12 @@ export function ScheduleAutomationCard({
           cron,
           timezone: sched.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
           catchUpMissed,
+          minEffortMinutes: Math.max(0, Math.min(120, Math.round(Number(minEffortMinutes) || 0))),
         }),
       });
       setNextRunAt(res.nextRunAt || null);
       await onRefreshAll();
-      onToast(enabled ? 'Schedule saved and active.' : 'Schedule paused.');
+      onToast(enabled ? 'Schedule & effort settings saved.' : 'Agent effort settings saved.');
     } catch (err: any) {
       onToast(err.message, true);
     } finally {
@@ -300,6 +312,19 @@ export function ScheduleAutomationCard({
             </div>
           )}
 
+          <div>
+            <label className="mb-1 block text-[11px] text-[#8E99AF]">Min effort (min)</label>
+            <input
+              type="number"
+              min={0}
+              max={120}
+              step={1}
+              value={minEffortMinutes}
+              onChange={(e) => setMinEffortMinutes(e.target.value === '' ? 0 : Math.max(0, Math.min(120, Number(e.target.value))))}
+              className="w-20 rounded-lg border border-[#242C3D] bg-[#080B10] px-2.5 py-1.5 font-mono text-xs text-white focus:border-[#F5B700] focus:outline-none"
+            />
+          </div>
+
           <button
             type="button"
             disabled={savingSched}
@@ -307,9 +332,13 @@ export function ScheduleAutomationCard({
             className="inline-flex items-center gap-1.5 rounded-lg bg-[#F5B700] px-3 py-1.5 text-xs font-semibold text-[#0B0E14] transition hover:bg-[#FFCA28] disabled:opacity-50"
           >
             {savingSched && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            Save Schedule
+            Save Settings
           </button>
         </div>
+
+        <p className="text-[11px] text-[#6B768C]">
+          Applies to both manual and scheduled runs. Set <code className="font-mono text-[#94A3B8]">0</code> for no minimum time floor (default <code className="font-mono text-[#94A3B8]">15</code> min).
+        </p>
 
         <label className="flex items-center gap-2 text-xs text-[#94A3B8]">
           <input

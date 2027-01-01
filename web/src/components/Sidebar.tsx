@@ -2,7 +2,6 @@ import React from 'react';
 import {
   Activity,
   BarChart3,
-  Coins,
   FlaskConical,
   History,
   Inbox,
@@ -112,11 +111,12 @@ export function Sidebar({
 
   return (
     <aside className="flex h-screen w-56 shrink-0 flex-col border-r border-[#1E2534] bg-[#0E121B]">
-      <div className="flex items-center gap-2.5 px-4 py-4">
-        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#F5B700] text-[#0B0E14]">
-          <Coins className="h-4 w-4 stroke-[2.25]" />
-        </div>
-        <span className="font-display text-[15px] font-bold tracking-tight text-white">Coinbox</span>
+      <div className="flex items-center px-4 py-3.5">
+        <img
+          src="/coinbox-wordmark.png"
+          alt="Coinbox"
+          className="h-8 w-auto select-none"
+        />
       </div>
 
       <div className="px-3 pb-3">

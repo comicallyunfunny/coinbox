@@ -96,7 +96,7 @@ export function renderGithubWorkflowYaml({
   const safeName = String(gameName || gameId || 'Game').replace(/"/g, '\\"');
   const safeBranch = String(branch || 'main').trim();
   const safeModelArg = model ? ` --model "${String(model).replace(/"/g, '')}"` : '';
-  const safeMinEffort = Math.max(0, Number(minEffortMinutes) || 15);
+  const safeMinEffort = Number.isFinite(Number(minEffortMinutes)) ? Math.max(0, Math.round(Number(minEffortMinutes))) : 15;
 
   const triggers = [];
   if (enableSchedule) {
